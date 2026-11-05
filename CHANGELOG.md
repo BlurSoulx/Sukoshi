@@ -1,5 +1,11 @@
 # Historial de cambios — Sukoshi
 
+## v0.2.2
+
+- [x] Ajuste de línea activado por defecto: en ventana estrecha el texto se corta en el borde en vez de desplazarse en horizontal (Alt+Z lo alterna y la preferencia persiste)
+- [x] Enter en una lista Markdown ya no borra la línea: continúa el ítem (`- `/`1. ` siguiente) o sale de la lista si solo quedaba el marcador
+- [x] Números de línea, barra de línea actual, resaltado y "ir a línea" miden la fila real con el ajuste de línea (una línea larga ocupa varias filas: todo queda alineado)
+
 ## v0.2.1
 
 - [x] El primer guardado de un doc restaurado de la sesión pregunta (Guardar aquí / Guardar como…) en vez de sobrescribir
