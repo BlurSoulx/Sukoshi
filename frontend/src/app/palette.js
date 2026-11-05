@@ -388,9 +388,7 @@ export function initPalette(getEd, actions) {
     t.setSelectionRange(pos, pos + input.value.length)
     // La selección programática no desplaza: se centra el stage en el match.
     const [line] = ed().lineCol(pos)
-    const lh = parseFloat(getComputedStyle(t).lineHeight) || 22
-    const sc = t.offsetParent ?? t
-    sc.scrollTop = Math.max(0, (line - 1) * lh - sc.clientHeight / 2)
+    ed().scrollToLine(line)
     count.textContent = `${index + 1}/${matches.length}`
     input.focus()
   }
@@ -436,9 +434,7 @@ export function initPalette(getEd, actions) {
     const t = ta()
     t.focus()
     t.setSelectionRange(off, off)
-    const lh = parseFloat(getComputedStyle(t).lineHeight) || 22
-    const scroller = t.offsetParent ?? t
-    scroller.scrollTop = Math.max(0, (line - 1) * lh - scroller.clientHeight / 2)
+    ed().scrollToLine(line)
   }
 
   function renderHeadings() {

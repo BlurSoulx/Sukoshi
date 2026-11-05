@@ -560,9 +560,7 @@ function bootPlay() {
     }
     ed.el.focus()
     ed.el.setSelectionRange(off, off)
-    const lh = parseFloat(getComputedStyle(ed.el).lineHeight) || 22
-    const sc = ed.el.offsetParent ?? ed.el
-    sc.scrollTop = Math.max(0, (line - 1) * lh - sc.clientHeight / 2)
+    ed.scrollToLine(line)
   })
   applySolo()
   applyZoom()

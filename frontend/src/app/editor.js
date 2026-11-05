@@ -24,6 +24,8 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
   })
   let raf = 0
   let lineCount = 1
+  // Espejo de medición (wrap): sucio cuando cambia el texto.
+  let mirrorDirty = true
   const activityCbs = []
   const fireActivity = () => activityCbs.forEach((cb) => { try { cb() } catch { /* listener roto */ } })
 
@@ -40,6 +42,8 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     new ResizeObserver(() => {
       autosize()
       scheduleRender()
+      // Con wrap el ancho cambia las envolturas: recolocar números y línea actual.
+      if (wrap) { renderGutter(); paintCurline() }
     }).observe(stage)
   } catch { /* navegador sin ResizeObserver */ }
 
@@ -56,8 +60,8 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
       renderSlice()
     })
   }
-  const positionPre = (first, lh) => {
-    pre.style.transform = `translateY(${first * lh}px)`
+  const positionPre = (offset) => {
+    pre.style.transform = `translateY(${offset}px)`
   }
   async function renderSlice() {
     const lang = langOf()
@@ -65,7 +69,7 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     if (!lang) {
       lastKey = ''
       if (pre.textContent !== v) pre.textContent = v
-      positionPre(0, 0)
+      positionPre(0)
       if (findQuery) markFind()
       return
     }
@@ -74,7 +78,8 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     const count = Math.ceil(stage.clientHeight / lh) + 80
     const last = Math.min(lineCount, first + count)
     const key = `${lang}:${first}:${last}:${lineCount}:${v.length}`
-    positionPre(first, lh)
+    // Con wrap, la fila de "first" no está en first*lh: se mide su posición real.
+    positionPre(wrap ? (lineBox(first)?.top ?? 0) - pad() : first * lh)
     if (key === lastKey) return
     lastKey = key
     const id = ++renderId
@@ -97,6 +102,7 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     for (let i = 0; i < v.length; i++) if (v[i] === '\n') arr.push(i + 1)
     lineStarts = arr
     lineCount = arr.length
+    mirrorDirty = true
   }
   const lineOf = (off) => {
     let lo = 0
@@ -118,6 +124,77 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
       lhAt = now
     }
     return lhCache
+  }
+
+  // ---- Ajuste de línea: geometría real (wrap) ----
+  // Con wrap, una línea lógica ocupa N filas: gutter, línea actual, resaltado
+  // y "ir a línea" no pueden asumir filas uniformes. Espejo invisible con el
+  // mismo texto y métricas que el textarea: sus rangos dan la posición real.
+  const mirror = document.createElement('div')
+  mirror.className = 'ed ed-mirror'
+  mirror.setAttribute('aria-hidden', 'true')
+  mirror.style.display = 'none'
+  stage.appendChild(mirror)
+  let mirrorTop = 0
+  let padCache = 0
+  const pad = () => {
+    if (!padCache) padCache = parseFloat(getComputedStyle(textarea).paddingTop) || 0
+    return padCache
+  }
+  const syncMirror = () => {
+    if (mirrorDirty) {
+      mirror.textContent = textarea.value
+      mirrorDirty = false
+    }
+    mirrorTop = mirror.getBoundingClientRect().top
+  }
+  const mirrorRects = (s, e) => {
+    const tn = mirror.firstChild
+    if (!tn || tn.nodeType !== 3) return []
+    const r = document.createRange()
+    r.setStart(tn, Math.min(s, tn.length))
+    r.setEnd(tn, Math.min(e, tn.length))
+    return [...r.getClientRects()]
+  }
+  // Caja de la línea lógica en coords de contenido (fila 0 en y = padding):
+  // {top} = primera fila, {rows} = filas que ocupa (envolturas incluidas).
+  const lineBox = (line) => {
+    syncMirror()
+    const lh = lineHeight()
+    const s = lineStarts[line] ?? 0
+    const e = line + 1 < lineStarts.length ? lineStarts[line + 1] : textarea.value.length
+    let rects = mirrorRects(s, e)
+    let add = 0
+    if (!rects.length) {
+      // Doc vacío, o línea vacía al final del documento (sin \n que medir):
+      // usa la fila anterior + 1.
+      if (s === 0) return { top: pad(), rows: 1 }
+      rects = mirrorRects(s - 1, s)
+      if (!rects.length) return { top: pad(), rows: 1 }
+      add = lh
+    }
+    let minT = Infinity
+    let maxT = -Infinity
+    for (const r of rects) {
+      if (r.top < minT) minT = r.top
+      if (r.top > maxT) maxT = r.top
+    }
+    // El texto se pinta centrado en su fila: delta = top texto − top fila.
+    const off = minT - mirrorTop
+    const delta = (((off - pad()) % lh) + lh) % lh
+    return { top: off - delta + add, rows: add ? 1 : Math.round((maxT - minT) / lh) + 1 }
+  }
+  // Índice (0-based) de la última línea cuya primera fila cae en y.
+  const lineAtY = (y) => {
+    let lo = 0
+    let hi = lineStarts.length - 1
+    let ans = 0
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const b = lineBox(mid)
+      if (b && b.top <= y) { ans = mid; lo = mid + 1 } else hi = mid - 1
+    }
+    return ans
   }
 
   // Marcas del buscar (Ctrl+F): se pintan sobre el pre con spans, sin tocar
@@ -186,12 +263,44 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     // Ancho reservado en CSS hasta 4 dígitos: solo crece a partir de 10k líneas.
     const digits = String(n).length
     gutter.style.width = digits > 4 ? `calc(${digits}ch + 24px)` : ''
+    if (wrap) { renderGutterWrap(n); return }
+    // Volviendo de wrap: los números eran spans posicionados, reconstruir.
+    if (gutter.classList.contains('wrap')) {
+      gutter.classList.remove('wrap')
+      gutter._n = -1
+    }
     if (gutter.childNodes.length === n && gutter._n === n) return
     gutter._n = n
     // textContent con saltos es 1 solo nodo: barato hasta 100k líneas.
     let s = ''
     for (let i = 1; i <= n; i++) s += i + '\n'
     gutter.textContent = s
+  }
+
+  // Con ajuste de línea: números solo de las líneas visibles, cada uno en su
+  // fila real. El spacer conserva la altura total para poder sincronizar scroll.
+  const renderGutterWrap = (n) => {
+    gutter.classList.add('wrap')
+    gutter._n = -1
+    if (!gutter._spacer || !gutter._spacer.isConnected) {
+      const sp = document.createElement('div')
+      sp.style.cssText = 'position:absolute;top:0;left:0;width:1px;height:0'
+      gutter.appendChild(sp)
+      gutter._spacer = sp
+    }
+    gutter._spacer.style.height = `${Math.max(textarea.scrollHeight, mirror.offsetHeight, stage.clientHeight)}px`
+    const lh = lineHeight()
+    const st = stage.scrollTop
+    const vh = stage.clientHeight
+    const start = lineAtY(Math.max(0, st - lh))
+    let html = ''
+    for (let i = start; i < n; i++) {
+      const b = lineBox(i)
+      if (!b || b.top > st + vh) break
+      html += `<span style="top:${b.top}px">${i + 1}</span>`
+    }
+    gutter.innerHTML = html
+    gutter.appendChild(gutter._spacer)
   }
 
   const syncScroll = () => {
@@ -206,16 +315,26 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
   curEl.hidden = true
   stage.prepend(curEl)
   const paintCurline = () => {
-    if ((showCurline?.() ?? true) === false || wrap) {
+    if ((showCurline?.() ?? true) === false) {
       curEl.hidden = true
       return
     }
     const lh = lineHeight()
+    if (wrap) {
+      // Con wrap la línea lógica ocupa 1..N filas: se pinta su caja real.
+      const box = lineBox(lineOf(textarea.selectionStart))
+      curEl.hidden = !box
+      if (box) {
+        curEl.style.height = `${box.rows * lh}px`
+        curEl.style.transform = `translateY(${box.top}px)`
+      }
+      return
+    }
     const off = textarea.selectionStart
     const line = lineOf(off)
     curEl.hidden = false
     curEl.style.height = `${lh}px`
-    curEl.style.transform = `translateY(${4 + line * lh}px)`
+    curEl.style.transform = `translateY(${pad() + line * lh}px)`
   }
   // Un solo pintado por movimiento: selectionchange cubre teclado, ratón y
   // saltos programáticos (input ya pinta por contenido).
@@ -327,6 +446,8 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     if (raf) return
     raf = requestAnimationFrame(() => {
       raf = 0
+      // Con wrap, los números visibles cambian al desplazar.
+      if (wrap) renderGutter()
       syncScroll()
       scheduleRender()
     })
@@ -451,9 +572,16 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
   // Clic en un número selecciona su línea (solo editor principal).
   if (gutter) gutter.addEventListener('mousedown', (e) => {
     e.preventDefault()
-    const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 22
-    const top = gutter.getBoundingClientRect().top + 4
-    const line = Math.min(Math.max(1, Math.floor((e.clientY - top + gutter.scrollTop) / lh) + 1), lineCount)
+    let line
+    if (wrap) {
+      // Coordenada real de contenido (las líneas envueltas no son uniformes).
+      line = lineAtY(e.clientY - gutter.getBoundingClientRect().top + gutter.scrollTop) + 1
+    } else {
+      const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 22
+      const top = gutter.getBoundingClientRect().top + pad()
+      line = Math.floor((e.clientY - top + gutter.scrollTop) / lh) + 1
+    }
+    line = Math.min(Math.max(1, line), lineCount)
     const v = textarea.value
     let off = 0
     for (let l = 1; l < line; l++) {
@@ -492,15 +620,19 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
       scheduleRender()
     }
   }
-  // Ajuste de línea persistido (números siguen siendo por línea lógica).
-  let wrap = false
-  try { wrap = localStorage.getItem('sukoshi-wrap') === '1' } catch { /* sin storage */ }
+  // Ajuste de línea persistido. Por defecto activo: en ventana chica el texto
+  // se corta en el borde en vez de desplazarse en horizontal. Alt+Z lo alterna.
+  let wrap = true
+  try { wrap = localStorage.getItem('sukoshi-wrap') !== '0' } catch { /* sin storage */ }
   const applyWrap = () => {
     textarea.wrap = wrap ? 'soft' : 'off'
     textarea.style.whiteSpace = wrap ? 'pre-wrap' : 'pre'
     pre.style.whiteSpace = wrap ? 'pre-wrap' : 'pre'
+    mirror.style.display = wrap ? '' : 'none'
+    mirrorDirty = true
     autosize()
     scheduleRender()
+    renderGutter()
     paintCurline()
   }
   applyWrap()
@@ -605,9 +737,11 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
       }
       const rest = value.slice(s, value.indexOf('\n', s) < 0 ? value.length : value.indexOf('\n', s))
       const m = line.match(/^(\s*)(- \[( |x)\] |[-*+] |\d+[.)] )/)
-      if (m && s === en) {
+      // Solo si el cursor va tras el marcador; si no, Enter nativo.
+      if (m && s === en && s - ls >= m[0].length) {
         e.preventDefault()
-        if (rest.trim() === '') {
+        // ¿Queda algo de texto además del marcador (antes o después del cursor)?
+        if (line.slice(m[0].length).trim() === '' && rest.trim() === '') {
           // Línea con solo el marcador: Enter sale de la lista.
           textarea.setRangeText('', ls, s, 'end')
         } else {
@@ -661,6 +795,12 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
       const o = Math.max(0, Math.min(off, textarea.value.length))
       const li = lineOf(o)
       return [li + 1, o - lineStarts[li] + 1]
+    },
+    // Centra la línea lógica en el viewport (respeta el ajuste de línea).
+    scrollToLine: (line) => {
+      const n = Math.min(Math.max(1, line), lineCount)
+      const y = wrap ? (lineBox(n - 1)?.top ?? 0) : (n - 1) * lineHeight()
+      stage.scrollTop = Math.max(0, y - stage.clientHeight / 2)
     },
     toggleWrap,
     refresh: () => {

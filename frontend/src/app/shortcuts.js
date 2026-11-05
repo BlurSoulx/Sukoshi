@@ -276,10 +276,8 @@ export function initShortcuts(editor, settings = null) {
     const ta = focusedEd().el
     ta.focus()
     ta.setSelectionRange(it.off, it.off + it.qlen)
-    const lh = parseFloat(getComputedStyle(ta).lineHeight) || 22
-    const scroller = ta.offsetParent ?? ta
     const line = +(it.name.match(/Ln (\d+)/)?.[1] ?? 1)
-    scroller.scrollTop = Math.max(0, (line - 1) * lh - scroller.clientHeight / 2)
+    focusedEd().scrollToLine(line)
   }
 
   async function doOpenPaths(paths, acceptAll = false) {

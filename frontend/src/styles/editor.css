@@ -97,6 +97,27 @@ body.zen #status {
   }
 }
 
+/* Con ajuste de línea el gutter es de coordenadas: cada número se coloca en
+   su fila real (top en px) en vez de una rejilla uniforme de líneas. */
+.gutter.wrap {
+  position: relative;
+}
+
+.gutter.wrap span {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  text-align: right;
+}
+
+/* Espejo de medición con wrap: invisible, mismas métricas que el textarea
+   (misma clase .ed); solo se usa para medir posiciones reales de fila. */
+.stage .ed.ed-mirror {
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+}
+
 .ed {
   background: transparent;
   border: 0;
