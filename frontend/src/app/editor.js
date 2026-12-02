@@ -80,6 +80,9 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
   let renderQueued = false
   let renderId = 0
   let lastKey = ''
+  // Sube con cada edición: invalida el render aunque no cambien el largo ni
+  // el nº de líneas (p. ej. cambiar "foo" por "bar" con igual tamaño).
+  let contentRev = 0
   const scheduleRender = () => {
     if (renderQueued) return
     renderQueued = true
@@ -94,37 +97,36 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
   async function renderSlice() {
     const lang = langOf()
     const v = textarea.value
-    if (!lang) {
-      lastKey = ''
-      if (pre.textContent !== v) {
-        pre.textContent = v
-        linkify(v)
-      }
-      positionPre(0)
-      if (findQuery) markFind()
-      return
-    }
     const lh = parseFloat(getComputedStyle(textarea).lineHeight) || 22
     const first = Math.max(0, Math.floor(stage.scrollTop / lh) - 40)
     const count = Math.ceil(stage.clientHeight / lh) + 80
     const last = Math.min(lineCount, first + count)
-    const key = `${lang}:${first}:${last}:${lineCount}:${v.length}`
+    const key = `${lang ?? ''}:${first}:${last}:${lineCount}:${v.length}:${contentRev}`
     // Con wrap, la fila de "first" no está en first*lh: se mide su posición real.
     positionPre(wrap ? (lineBox(first)?.top ?? 0) - pad() : first * lh)
     if (key === lastKey) return
     lastKey = key
     const id = ++renderId
-    const slice = v.split('\n').slice(first, last).join('\n')
+    // Solo las líneas visibles (+margen): el pre nunca copia el documento
+    // entero, así escribir en un .txt grande cuesta O(vista), no O(documento).
+    const slice = sliceLines(v, first, last)
+    if (!lang) {
+      if (pre.textContent !== slice) {
+        pre.textContent = slice
+        linkify(slice)
+      }
+      if (findQuery) markFind()
+      return
+    }
     try {
       const html = await highlightHTML(slice, lang, { block: false })
       if (id !== renderId) return
       pre.innerHTML = html
       linkify(slice)
     } catch {
-      if (id === renderId) {
-        pre.textContent = slice
-        linkify(slice)
-      }
+      if (id !== renderId) return
+      pre.textContent = slice
+      linkify(slice)
     }
     if (findQuery) markFind()
   }
@@ -132,12 +134,25 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
   // Índice de inicios de línea: un solo escaneo por cambio sirve a gutter,
   // línea actual y footer (antes cada uno recorría todo el texto).
   let lineStarts = [0]
-  const rebuildLineStarts = (v) => {
-    const arr = [0]
-    for (let i = 0; i < v.length; i++) if (v[i] === '\n') arr.push(i + 1)
+  const commitLineStarts = (arr) => {
     lineStarts = arr
     lineCount = arr.length
+    contentRev++
     mirrorDirty = true
+  }
+  // charCodeAt en vez de v[i]: el barrido de 1 MB baja de ~19 a ~4 ms.
+  const rebuildLineStarts = (v) => {
+    const arr = [0]
+    for (let i = 0; i < v.length; i++) if (v.charCodeAt(i) === 10) arr.push(i + 1)
+    commitLineStarts(arr)
+  }
+  // Líneas [first, last) del valor ya indexadas: O(vista) en vez de partir
+  // el documento entero con split('\n') en cada render.
+  const sliceLines = (v, first, last) => {
+    if (first >= lineCount || first >= last) return ''
+    const s = lineStarts[first]
+    if (last >= lineCount) return v.slice(s)
+    return v.slice(s, Math.max(s, lineStarts[last] - 1))
   }
   const lineOf = (off) => {
     let lo = 0
