@@ -3,10 +3,12 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -111,6 +113,16 @@ func (a *App) PreviewExternal(html string) error {
 	// El navegador necesita el archivo unos segundos; se limpia solo al minuto.
 	time.AfterFunc(time.Minute, func() { os.Remove(name) })
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", name).Start()
+}
+
+// OpenURL abre una URL http(s) en el navegador predeterminado del usuario.
+// El esquema se valida aquí también: el frontend solo manda http/https/www,
+// pero el método es exportado y no debe abrir cualquier cosa.
+func (a *App) OpenURL(url string) error {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return fmt.Errorf("OpenURL: esquema no permitido: %q", url)
+	}
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
 // Exporta los 3 buffers del playground como .zip.

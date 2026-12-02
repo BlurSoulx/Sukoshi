@@ -12,6 +12,34 @@ setLoader((n) => ({
 
 const LANGS = { '.html': 'html', '.css': 'css', '.js': 'js' }
 
+// URLs detectables en el texto: se resaltan en el pre (linkify) y Ctrl+clic
+// (o clic central) las abre en el navegador. Solo http/https o prefijo www:
+// nunca javascript:/file: u otros esquemas.
+const URL_RE = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi
+const URL_BARE = /(?:https?:\/\/|www\.)/i
+// Puntuación final sobrante: "punto," y paréntesis de cierre sin abrir.
+const trimURL = (u) => {
+  u = u.replace(/[.,;:!?"']+$/, '')
+  while (u.endsWith(')')) {
+    const o = (u.match(/\(/g) || []).length
+    const c = (u.match(/\)/g) || []).length
+    if (c > o) u = u.slice(0, -1)
+    else break
+  }
+  return u
+}
+// Abre en el navegador predeterminado (Go en la app; pestaña nueva en pnpm dev).
+const openURL = (url) => {
+  const href = /^https?:\/\//i.test(url) ? url : `https://${url}`
+  try {
+    if (typeof window.go?.main?.App?.OpenURL === 'function') {
+      Promise.resolve(window.go.main.App.OpenURL(href)).catch(() => {})
+      return
+    }
+  } catch { /* sin backend */ }
+  window.open(href, '_blank')
+}
+
 export function createEditor({ textarea, gutter = null, stage, pre, getLang = null, commit = null, detect = false, emmet = null, showCurline = null }) {
   // Por defecto: lenguaje por extensión del doc activo y commit al estado.
   // Los panes del playground pasan su propio getLang/commit.
@@ -68,7 +96,10 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     const v = textarea.value
     if (!lang) {
       lastKey = ''
-      if (pre.textContent !== v) pre.textContent = v
+      if (pre.textContent !== v) {
+        pre.textContent = v
+        linkify(v)
+      }
       positionPre(0)
       if (findQuery) markFind()
       return
@@ -88,8 +119,12 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
       const html = await highlightHTML(slice, lang, { block: false })
       if (id !== renderId) return
       pre.innerHTML = html
+      linkify(slice)
     } catch {
-      if (id === renderId) pre.textContent = slice
+      if (id === renderId) {
+        pre.textContent = slice
+        linkify(slice)
+      }
     }
     if (findQuery) markFind()
   }
@@ -133,7 +168,6 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
   const mirror = document.createElement('div')
   mirror.className = 'ed ed-mirror'
   mirror.setAttribute('aria-hidden', 'true')
-  mirror.style.display = 'none'
   stage.appendChild(mirror)
   let mirrorTop = 0
   let padCache = 0
@@ -195,6 +229,84 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
       if (b && b.top <= y) { ans = mid; lo = mid + 1 } else hi = mid - 1
     }
     return ans
+  }
+
+  // Punto del viewport → URL bajo el cursor (o null). Usa el espejo para
+  // traducir (x, y) a offset exacto: fila por lineAtY y columna por búsqueda
+  // binaria sobre los rects del inicio de línea.
+  const urlAtPoint = (clientX, clientY) => {
+    syncMirror()
+    const sr = stage.getBoundingClientRect()
+    const line = lineAtY(clientY - sr.top + stage.scrollTop)
+    const s = lineStarts[line] ?? 0
+    const e = line + 1 < lineStarts.length ? lineStarts[line + 1] - 1 : textarea.value.length
+    if (e <= s) return null
+    const lineRects = mirrorRects(s, e)
+    if (!lineRects.length) return null
+    // Fila del punto (o la más cercana si cae en el padding vertical).
+    let row = lineRects[0]
+    for (const r of lineRects) {
+      if (clientY < r.bottom) { row = r; break }
+      row = r
+    }
+    // ¿Cuántos caracteres desde el inicio de línea alcanzan el punto?
+    let lo = 1
+    let hi = e - s
+    let ans = e // sin cubrir → fin de línea
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const rs = mirrorRects(s, s + mid)
+      const last = rs[rs.length - 1]
+      if (!last) { lo = mid + 1; continue }
+      if (last.top > row.top) hi = mid - 1 // pasó a la fila siguiente
+      else if (last.top < row.top) lo = mid + 1 // aún no llega a la fila
+      else if (last.right >= clientX) { ans = Math.min(ans, s + mid); hi = mid - 1 }
+      else lo = mid + 1
+    }
+    // col relativo al inicio de línea: se compara con los offsets del regex.
+    const col = Math.max(0, ans - 1) - s
+    const text = textarea.value.slice(s, e)
+    URL_RE.lastIndex = 0
+    let m
+    while ((m = URL_RE.exec(text))) {
+      if (m.index > col) break
+      const url = trimURL(m[0])
+      if (col < m.index + url.length && /^(?:https?:\/\/|www\.)\S{2,}/i.test(url)) return url
+    }
+    return null
+  }
+
+  // Resalta las URLs del pre como enlaces (solo visual: el clic se resuelve
+  // contra el valor del textarea, así que funciona aunque shj parta el token).
+  const linkify = (src) => {
+    if (!URL_BARE.test(src)) return
+    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT)
+    const nodes = []
+    while (walker.nextNode()) nodes.push(walker.currentNode)
+    for (const node of nodes) {
+      const text = node.nodeValue
+      if (!URL_BARE.test(text)) continue
+      URL_RE.lastIndex = 0
+      const frag = document.createDocumentFragment()
+      let idx = 0
+      let m
+      while ((m = URL_RE.exec(text))) {
+        const url = trimURL(m[0])
+        if (!/^(?:https?:\/\/|www\.)\S{2,}/i.test(url)) continue
+        const start = m.index
+        const end = start + url.length
+        if (start < idx) continue
+        frag.append(text.slice(idx, start))
+        const span = document.createElement('span')
+        span.className = 'lnk'
+        span.textContent = url
+        frag.append(span)
+        idx = end
+      }
+      if (!idx) continue
+      frag.append(text.slice(idx))
+      node.replaceWith(frag)
+    }
   }
 
   // Marcas del buscar (Ctrl+F): se pintan sobre el pre con spans, sin tocar
@@ -595,6 +707,31 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     textarea.setSelectionRange(ls, le)
   })
 
+  // ---- Enlaces en el texto ----
+  // Ctrl+clic (o clic central) sobre una URL la abre en el navegador
+  // predeterminado; el clic normal sigue colocando el cursor para poder
+  // editar dentro del enlace. Con Ctrl pulsado el cursor avisa en puntero.
+  let linkCursor = false
+  const setLinkCursor = (on) => {
+    if (on === linkCursor) return
+    linkCursor = on
+    textarea.style.cursor = on ? 'pointer' : ''
+  }
+  textarea.addEventListener('mousemove', (e) => {
+    if (e.buttons) return // con el botón pulsado se está seleccionando
+    setLinkCursor(e.ctrlKey && !!urlAtPoint(e.clientX, e.clientY))
+  })
+  document.addEventListener('keyup', (e) => { if (e.key === 'Control') setLinkCursor(false) })
+  window.addEventListener('blur', () => setLinkCursor(false))
+  textarea.addEventListener('mousedown', (e) => {
+    const hot = e.button === 1 || (e.button === 0 && (e.ctrlKey || e.metaKey))
+    if (!hot) return
+    const url = urlAtPoint(e.clientX, e.clientY)
+    if (!url) return
+    e.preventDefault()
+    openURL(url)
+  })
+
   // Extensión inteligente: solo docs auto (untitled.* sin ruta), con
   // histéresis (solo sube txt→md→html, nunca baja solo). 1s tras escribir.
   let detectTimer = 0
@@ -628,7 +765,9 @@ export function createEditor({ textarea, gutter = null, stage, pre, getLang = nu
     textarea.wrap = wrap ? 'soft' : 'off'
     textarea.style.whiteSpace = wrap ? 'pre-wrap' : 'pre'
     pre.style.whiteSpace = wrap ? 'pre-wrap' : 'pre'
-    mirror.style.display = wrap ? '' : 'none'
+    // El espejo siempre visible (absolute, fuera de flujo): sin wrap mide
+    // en una sola fila las columnas; con wrap, las envolturas.
+    mirror.style.whiteSpace = wrap ? 'pre-wrap' : 'pre'
     mirrorDirty = true
     autosize()
     scheduleRender()

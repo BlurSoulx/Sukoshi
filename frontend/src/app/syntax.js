@@ -92,6 +92,7 @@ export const SHORTCUTS_HTML = `
   <div class="row"><code>Ctrl+. o Ctrl+/</code><span>comentar línea</span></div>
   <div class="row"><code>Alt+Z</code><span>ajuste de línea</span></div>
   <div class="row"><code>Tab (con palabra)</code><span>snippet / Emmet</span></div>
+  <div class="row"><code>Ctrl+clic en enlace</code><span>abrir en el navegador</span></div>
   <h4>Buscar</h4>
   <div class="row"><code>Ctrl+F / Ctrl+H</code><span>buscar / reemplazar</span></div>
   <div class="row"><code>Ctrl+Shift+F</code><span>buscar en pestañas</span></div>
@@ -127,6 +128,7 @@ export const SHORTCUTS_HTML_EN = `
   <div class="row"><code>Ctrl+. or Ctrl+/</code><span>toggle line comment</span></div>
   <div class="row"><code>Alt+Z</code><span>word wrap</span></div>
   <div class="row"><code>Tab (after a word)</code><span>snippet / Emmet</span></div>
+  <div class="row"><code>Ctrl+click on link</code><span>open in browser</span></div>
   <h4>Find</h4>
   <div class="row"><code>Ctrl+F / Ctrl+H</code><span>find / replace</span></div>
   <div class="row"><code>Ctrl+Shift+F</code><span>find in tabs</span></div>

@@ -212,6 +212,14 @@ body.zen #status {
   border-radius: 2px;
 }
 
+/* URLs detectadas en el texto: Ctrl+clic (o clic central) las abre en el
+   navegador predeterminado. */
+.hl .lnk {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .ed:focus-visible {
   outline: none;
 }

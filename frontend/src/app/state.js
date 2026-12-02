@@ -69,8 +69,10 @@ export function removeDoc(id) {
   state.docs.splice(i, 1)
   state.mru = state.mru.filter((x) => x !== id)
   if (state.activeId === id) {
+    // Puede quedar sin docs (cerrar la última pestaña): el id se repone
+    // en addDoc; aquí solo se evita el crash con la lista vacía.
     const next = state.docs[Math.min(i, state.docs.length - 1)]
-    state.activeId = next.id
+    state.activeId = next ? next.id : 0
   }
   emit()
   return true
